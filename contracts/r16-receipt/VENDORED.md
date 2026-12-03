@@ -10,6 +10,12 @@ hashes below. Never edit `v1/` in place: a new upstream version arrives as a
 sibling `v2/`, Robin accepts both, and only then is the runner told it may write
 `schema_version: 2` (README §Evolution).
 
+That rule is about the receipt form. A docs-only upstream change of `v1/` (as in
+devtools#864) is re-vendored in place: copy the files from the pinned devtools
+commit unmodified (`git show <sha>:contracts/r16-receipt/v1/<file>`) and update the
+commit and the hashes here. The test checks the copy against this list, not against
+devtools, so fidelity to the source rests on that procedure.
+
 ```
 e59bc5d17dbd737ab0b8bc37b04f59d6623acc7900012ff0eb3536e3dd829420  v1/schema.json
 869b25a37d2c12fda90a146d850439cd6d51d9b71eed800f6c79ecc915e70eb5  v1/README.md
