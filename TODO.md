@@ -115,6 +115,7 @@
       Живой замер на VPS — после передачи раннера R16 Mac → VPS (за владельцем,
       devtools `deploy/r16/README.md`); до неё Robin честно шлёт `unknown`. Части R-2 —
       новые `check_id` по мере появления их контрактов.
+- [x] Ре-вендор `contracts/r16-receipt/v1` @ devtools `5954925`: README переведён на английский (devtools#864), форма квитанции, схема и примеры не менялись — обновлены только хеш `v1/README.md` и ссылка `VENDORED.md` на «README §Evolution». Запрос devtools, issue #81 @owner:github:andrei-shtanakov @id:r16-receipt-readme-english @epic:eco.tooling
 - [ ] Решить судьбу `var/`-мусора при долгой работе: `interactions.jsonl`, `gaps.jsonl` и снапшоты планов растут без ротации @owner:github:andrei-shtanakov @trigger:"любой из файлов var/ > 50 МБ" @id:var-file-rotation @epic:eco.tooling
 
 ## Ждём соседей (не работа Robin, но от неё зависит форма обзоров)

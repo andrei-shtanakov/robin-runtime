@@ -1,59 +1,61 @@
-# Квитанция R16, v1
+# R16 receipt, v1
 
-Каждая попытка раннера `r16_runner.py` оставляет файл
-`<state-dir>/receipts/<cycle_id>.json`, где `cycle_id` — дата вторника, с
-которого начинается цикл (вторник 09:30 → следующий вторник 09:30,
-`Asia/Tbilisi`). Форма — `schema.json` (JSON Schema 2020-12, закрытая);
-примеры — `examples/`. Дизайн: `docs/superpowers/specs/2026-09-25-r16-runner-graduation-design.md`.
+Every attempt of the runner `r16_runner.py` leaves a file
+`<state-dir>/receipts/<cycle_id>.json`, where `cycle_id` is the date of the
+Tuesday on which the cycle starts (Tuesday 09:30 → the next Tuesday 09:30,
+`Asia/Tbilisi`). The form is `schema.json` (JSON Schema 2020-12, closed);
+the examples are in `examples/`. Design: `docs/superpowers/specs/2026-09-25-r16-runner-graduation-design.md`.
 
-Две формы:
-- **выполненная попытка** (`execution: completed | failed`) — с `producer`,
+Two forms:
+- **an executed attempt** (`execution: completed | failed`) — with `producer`,
   `revisions`, `coverage`, `statuses`, `problems`, `audit_tail`;
-- **пропуск** (`execution: missed`, `attempt: 0`) — цикл, который никто не
-  запускал; данных о нём нет.
+- **a miss** (`execution: missed`, `attempt: 0`) — a cycle that nobody ran;
+  there is no data about it.
 
-## Правила чтения
+## Reading rules
 
-- Цикл закрыт = файл `<cycle_id>.json` с `ok: true`.
-- `missed` означает «цикл никто не запускал», а не «прошёл без находок».
-- `ok: false` при `attempt < 3` — цикл ещё может закрыться; при
-  `attempt = 3` — раннер сдался до следующего цикла.
-- `problems` > 0 при `ok: true` — нормальный исход: находки доставлены в
-  issue `kb-freshness` в prograph-vault.
-- `producer.host` — метка исполнителя, не SHA; по ней видно, что квитанции
-  писал один исполнитель.
-- `delivery.action: dry-run` в файлах не встречается: пробный прогон
-  квитанцию не записывает.
-- Метка времени без смещения (`started_at`, `finished_at`, `noted_at` в
-  файлах, перенесённых с Mac, в том числе `missed`) означает
-  `Asia/Tbilisi`. Раннер devtools пишет только метки со смещением.
+- A cycle is closed = a file `<cycle_id>.json` with `ok: true`.
+- `missed` means "nobody ran the cycle", not "it passed without findings".
+- `ok: false` with `attempt < 3` — the cycle may still close; with
+  `attempt = 3` — the runner gave up until the next cycle.
+- `problems` > 0 with `ok: true` is a normal outcome: the findings were
+  delivered to the `kb-freshness` issue in prograph-vault.
+- `producer.host` is a label of the executor, not a SHA; it shows that the
+  receipts were written by one executor.
+- `delivery.action: dry-run` does not occur in the files: a dry run does not
+  write a receipt.
+- A timestamp without an offset (`started_at`, `finished_at`, `noted_at` in
+  the files transferred from the Mac, `missed` ones included) means
+  `Asia/Tbilisi`. The devtools runner writes only timestamps with an offset.
 
-## Квитанции до контракта
+## Receipts before the contract
 
-Каталог квитанций переезжает с Mac на VPS целиком (спека §2.1). Часть
-файлов, записанных на Mac прежним раннером, — **история до контракта**:
-- **выполненная попытка до передачи** (`execution: completed | failed`)
-  несёт `schema_version: 1`, но без `producer.host` и с метками времени без
-  смещения (такая метка означает `Asia/Tbilisi`). Схеме v1 она не
-  соответствует;
-- `legacy/` — формат ещё более ранний, раннер его не читает.
+The receipts directory moves from the Mac to the VPS as a whole (spec §2.1).
+Some of the files written on the Mac by the former runner are **history before
+the contract**:
+- **an executed attempt before the handover** (`execution: completed | failed`)
+  carries `schema_version: 1`, but has no `producer.host` and its timestamps
+  have no offset (such a timestamp means `Asia/Tbilisi`). It does not conform
+  to the v1 schema;
+- `legacy/` — an even earlier format, the runner does not read it.
 
-Раннер эти файлы читает как раньше (номер issue, счётчик попыток, граница
-пропусков). Признак истории до контракта — **выполненная попытка**
-(`execution: completed | failed`) без `producer.host`; такой файл
-потребитель не отвергает как повреждённый. Квитанции `missed` под это
-правило не подпадают и проверяются схемой всегда: `producer` в их форме
-запрещён схемой, так что отсутствие `producer.host` у них — норма, а не
-признак истории; `missed`, записанные на Mac, схеме соответствуют. Первая
-квитанция, записанная на VPS, и все последующие схеме соответствуют.
+The runner reads these files as before (the issue number, the attempt counter,
+the boundary of misses). The sign of history before the contract is **an
+executed attempt** (`execution: completed | failed`) without `producer.host`;
+a consumer does not reject such a file as corrupted. `missed` receipts do not
+fall under this rule and are always checked against the schema: `producer` is
+forbidden in their form by the schema, so the absence of `producer.host` in
+them is the norm, not a sign of history; the `missed` receipts written on the
+Mac conform to the schema. The first receipt written on the VPS and all later
+ones conform to the schema.
 
-## Эволюция
+## Evolution
 
-Схема закрыта, и потребители держат закреплённую копию. Поэтому **любое**
-изменение формы, даже новое необязательное поле, — новая версия:
-1. рядом с `v1/` появляется `v2/`; `v1/` не меняется;
-2. потребитель вендорит `v2/` и принимает обе версии;
-3. только после подтверждения потребителя раннер пишет `schema_version: 2`.
+The schema is closed, and consumers hold a pinned copy. Therefore **any**
+change of the form, even a new optional field, is a new version:
+1. `v2/` appears next to `v1/`; `v1/` is not changed;
+2. the consumer vendors `v2/` and accepts both versions;
+3. only after the consumer's confirmation does the runner write `schema_version: 2`.
 
-`schema_version` в квитанции всегда равен номеру каталога, по которому она
-валидна.
+`schema_version` in a receipt always equals the number of the directory under
+which it is valid.
