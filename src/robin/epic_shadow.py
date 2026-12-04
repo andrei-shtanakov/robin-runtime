@@ -77,6 +77,9 @@ def load_registry(
     epics = data.get("epics")
     if not isinstance(epics, dict):
         return None, "[epics] missing or not a table"
+    if not epics:
+        # The docstring's promise, enforced: zero keys is a missing instrument.
+        return None, "[epics] is empty"
     registry: dict[str, str | None] = {}
     for key, entry in epics.items():
         title = entry.get("title") if isinstance(entry, dict) else None

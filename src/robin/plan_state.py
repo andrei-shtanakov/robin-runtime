@@ -368,7 +368,7 @@ def _movement_row(label: str, states: list[str]) -> str:
 
 def _epic_breakdown(
     config: RobinConfig, items: list[PlanItem], states: list[str]
-) -> list[str]:
+) -> str:
     """Each repo's movement total, split by the `@epic` tag of its items (issue #77).
 
     One repo line used to read as one backlog even when it was two unrelated
@@ -378,7 +378,11 @@ def _epic_breakdown(
     row, and so does an epic the registry does not know, so neither a missing
     label nor a typo dissolves into a neighbour. With the registry unreadable the
     values cannot be told apart from typos, and the header says so instead of
-    presenting every epic as unknown."""
+    presenting every epic as unknown.
+
+    One line, like every other source: a hit is rendered as a single prompt
+    bullet, and the epic titles come from another repo, so they are flattened
+    rather than trusted not to carry a line break."""
     registry, _state = load_registry(config)
     by_repo: dict[str, dict[str | None, list[str]]] = {}
     for item, state in zip(items, states, strict=True):
@@ -389,13 +393,9 @@ def _epic_breakdown(
         else "the epic registry is unavailable, so epic names are NOT verified "
         "against it"
     )
-    rows = [
-        "Movement by repo, then by @epic tag (zero buckets omitted; the rows under "
-        f"a repo sum to its total; {verified}):"
-    ]
+    repos: list[str] = []
+    reported = 0
     for repo, epics in by_repo.items():
-        total = [state for group in epics.values() for state in group]
-        rows.append(_movement_row(repo, total))
         tagged = sorted(
             (epic for epic in epics if epic is not None),
             key=lambda epic: (
@@ -404,19 +404,31 @@ def _epic_breakdown(
                 epic,
             ),
         )
+        rows: list[tuple[str, list[str]]] = []
         for epic in tagged:
             if registry is None:
                 label = epic
             elif epic not in registry:
                 label = f"unknown epic {epic} (not in the registry)"
             else:
-                title = registry[epic]
+                title = " ".join((registry[epic] or "").split())
                 label = f'{epic} "{title}"' if title else epic
-            rows.append(_movement_row(f"  {label}", epics[epic]))
+            rows.append((label, epics[epic]))
         if None in epics:
-            rows.append(_movement_row("  no epic", epics[None]))
-        assert sum(len(group) for group in epics.values()) == len(total)
-    return rows
+            rows.append(("no epic", epics[None]))
+        total = [state for group in epics.values() for state in group]
+        # Checked against the rows actually printed, not against the grouping
+        # they were built from: a skipped or doubled row must fail here.
+        assert sum(len(group) for _label, group in rows) == len(total)
+        reported += len(total)
+        split = "; ".join(_movement_row(label, group) for label, group in rows)
+        repos.append(f"{_movement_row(repo, total)} [{split}]")
+    assert reported == len(items)
+    return (
+        "Movement by repo, each followed in brackets by its split by @epic tag "
+        "(zero buckets omitted; the rows in the brackets sum to the repo total; "
+        f"{verified}): " + " | ".join(repos)
+    )
 
 
 def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
@@ -469,8 +481,8 @@ def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
             f"WARNING: {hidden} item(s) put field tags on continuation lines; "
             "the canonical line-based parser cannot see them."
         )
-    breakdown = _epic_breakdown(config, items, states)
-    return Hit("(plan-fields)", 1, "\n".join([" ".join(parts), *breakdown]))
+    parts.append(_epic_breakdown(config, items, states))
+    return Hit("(plan-fields)", 1, " ".join(parts))
 
 
 def _state_path(config: RobinConfig, kind: str) -> Path:
