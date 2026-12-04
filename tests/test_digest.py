@@ -203,6 +203,8 @@ def test_both_digests_carry_the_labelling_gap(
     _, sources, _ = compose(config, kind, now=NOW)
     fields = [hit for hit in sources if hit.path == "(plan-fields)"]
     assert len(fields) == 1 and "missing=4" in fields[0].text
+    # The per-epic split is remaining-work data: it travels with the plan section.
+    assert ("Movement by repo" in fields[0].text) == (kind == "weekly")
 
 
 @pytest.mark.parametrize("kind", ["daily", "weekly"])

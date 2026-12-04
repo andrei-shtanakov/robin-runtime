@@ -48,6 +48,7 @@ PLAN_GLOBS = ("TODO.md", "ROADMAP.md")
 
 STALE_AFTER_DAYS = 30  # an item open this long is a decision, not a task
 _MAX_NAMED = 5  # named examples per counter; the counts carry the rest
+_MAX_EPIC_ROWS = 10  # epics named per repo; the rest fold into one counted row
 _STATE_VERSION = 1
 
 _OWNERSHIP = (
@@ -383,15 +384,18 @@ def _epic_breakdown(
     One line, like every other source: a hit is rendered as a single prompt
     bullet, and the epic titles come from another repo, so they are flattened
     rather than trusted not to carry a line break."""
-    registry, _state = load_registry(config)
+    registry, registry_state = load_registry(config)
     by_repo: dict[str, dict[str | None, list[str]]] = {}
     for item, state in zip(items, states, strict=True):
         by_repo.setdefault(item.repo, {}).setdefault(item.epic, []).append(state)
     verified = (
         "an epic absent from the registry is shown as unknown"
         if registry is not None
-        else "the epic registry is unavailable, so epic names are NOT verified "
-        "against it"
+        # The class of the failure, not its message: an exception text carries
+        # filesystem paths, and "mirror absent" must not read like "typo in the
+        # registry" — the reader acts differently on each.
+        else f"the epic registry is unavailable ({registry_state.split(':')[0]}), "
+        "so epic names are NOT verified against it"
     )
     repos: list[str] = []
     reported = 0
@@ -414,6 +418,12 @@ def _epic_breakdown(
                 title = " ".join((registry[epic] or "").split())
                 label = f'{epic} "{title}"' if title else epic
             rows.append((label, epics[epic]))
+        if len(rows) > _MAX_EPIC_ROWS:
+            # Folded, not dropped: the tail stays counted, so the rows still sum
+            # to the repo total and the fold itself is on the page.
+            tail = rows[_MAX_EPIC_ROWS:]
+            folded = [state for _label, group in tail for state in group]
+            rows = rows[:_MAX_EPIC_ROWS] + [(f"{len(tail)} more epics", folded)]
         if None in epics:
             rows.append(("no epic", epics[None]))
         total = [state for group in epics.values() for state in group]
@@ -431,9 +441,10 @@ def _epic_breakdown(
     )
 
 
-def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
+def fields_hit(config: RobinConfig, kind: str, *, by_epic: bool = True) -> Hit | None:
     """Typed ownership and independent movement totals for the open fleet plan,
-    followed by the same movement buckets per repo and per epic."""
+    followed — unless `by_epic` is off — by the same movement buckets per repo
+    and per epic."""
     items, sources = _scan_plans(config)
     if not items:
         return None
@@ -481,7 +492,8 @@ def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
             f"WARNING: {hidden} item(s) put field tags on continuation lines; "
             "the canonical line-based parser cannot see them."
         )
-    parts.append(_epic_breakdown(config, items, states))
+    if by_epic:
+        parts.append(_epic_breakdown(config, items, states))
     return Hit("(plan-fields)", 1, " ".join(parts))
 
 

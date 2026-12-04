@@ -442,6 +442,7 @@ def test_without_a_usable_registry_epics_are_shown_but_declared_unverified(
     assert hit is not None
     header, repos = _breakdown(hit.text)
     assert "registry is unavailable" in header and "NOT verified" in header
+    assert str(tmp_path) not in hit.text  # the failure class, never its paths
     assert repos == [
         "maestro: total=1 — actionable=1 [eco.anything: total=1 — actionable=1]"
     ]
@@ -453,7 +454,42 @@ def test_without_the_umbrella_mirror_epics_are_declared_unverified(
 ) -> None:
     hit = fields_hit(_config(tmp_path, "- [ ] one @epic:eco.anything\n"), "daily")
     assert hit is not None
-    assert "NOT verified" in _breakdown(hit.text)[0]
+    header = _breakdown(hit.text)[0]
+    assert "unavailable (mirror not present)" in header and "NOT verified" in header
+
+
+def test_a_broken_registry_is_told_apart_from_a_missing_one(tmp_path: Path) -> None:
+    config = _with_registry(_config(tmp_path, "- [ ] one @epic:eco.x\n"), "][")
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    assert "unavailable (TOMLDecodeError)" in _breakdown(hit.text)[0]
+
+
+def test_a_long_tail_of_epics_is_folded_into_one_counted_row(tmp_path: Path) -> None:
+    todo = "".join(f"- [ ] item {n} @epic:eco.e{n:02d}\n" for n in range(13))
+    hit = fields_hit(_config(tmp_path, todo + "- [ ] loose\n"), "daily")
+    assert hit is not None
+    _header, repos = _breakdown(hit.text)
+    rows = repos[0].partition(" [")[2].rstrip("]").split("; ")
+    assert len(rows) == 12  # ten named, the folded tail, no epic
+    assert rows[9].startswith("eco.e09:")
+    assert rows[10] == "3 more epics: total=3 — actionable=3"
+    assert rows[11] == "no epic: total=1 — actionable=1"
+
+
+def test_the_epic_split_can_be_left_out(tmp_path: Path) -> None:
+    hit = fields_hit(
+        _config(tmp_path, "- [ ] one @epic:eco.x\n"), "daily", by_epic=False
+    )
+    assert hit is not None
+    assert "Movement by repo" not in hit.text and "actionable=1" in hit.text
+
+
+def test_plan_hits_gloss_the_epic_of_each_item(tmp_path: Path) -> None:
+    config = _config(tmp_path, "- [ ] tagged @epic:eco.kit\n- [ ] loose\n")
+    tagged, loose = plan_hits(config)
+    assert tagged.text.endswith("— epic: eco.kit")
+    assert "epic" not in loose.text
 
 
 def test_every_repo_with_open_items_gets_its_own_total(tmp_path: Path) -> None:

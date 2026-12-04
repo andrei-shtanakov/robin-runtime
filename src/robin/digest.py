@@ -72,16 +72,16 @@ _DIGEST_RULES = (
     "picture does NOT cover, once, in plain language. If the plan-fields source "
     "reports items nobody owns, give the count as a single plain sentence — it is a "
     "state of the plan, not a scolding, and never a per-item list. "
-    "The plan-fields source also splits each repo's open items by epic. Use that "
-    "split ONLY in the section on what remains not done, and only when that section "
-    "is present — when it is omitted, do not report the split at all. There, when a "
-    "repo's items fall under more than one epic, describe its remaining work as "
-    "those separate streams with their sizes — never as one undivided backlog. "
-    "Name a stream by the quoted plain-language title the source gives; where it "
-    "gives none, say that part of the repo's items belongs to a stream whose name "
-    "is not available to you — never use an epic identifier as a name. Mention a "
-    "repo's 'no epic' or 'unknown epic' items once when it has any. Do not recite "
-    "the rows. "
+    "When the plan-fields source splits each repo's open items by epic, use that "
+    "split in the section on what remains not done: where a repo's items fall under "
+    "more than one epic, describe its remaining work as those separate streams with "
+    "their sizes — never as one undivided backlog. Assign an individual item to a "
+    "stream only by the 'epic:' field on that item's own source line, never by "
+    "guessing from its text; an item without that field belongs to no stream. Name "
+    "a stream by the quoted plain-language title the source gives; where it gives "
+    "none, say that part of the repo's items belongs to a stream whose name is not "
+    "available to you — never use an epic identifier as a name. Mention a repo's "
+    "'no epic' or 'unknown epic' items once when it has any. Do not recite the rows. "
     "If the '(plan-unblocked)' source is present, give it its own short section: "
     "these are waits whose blocker was DELIVERED and that still await action — "
     "present them as a wake-up call, not as a list of everything that got "
@@ -146,6 +146,10 @@ def plan_hits(config: RobinConfig, *, max_hits: int = 80) -> list[Hit]:
                 ("owner", item.owner),
                 ("blocked by", item.blocked_by),
                 ("trigger", item.trigger),
+                # What ties an item to its stream in the per-epic split of the
+                # plan-fields source; without it the split could only be narrated
+                # by guessing the epic from the prose.
+                ("epic", item.epic),
             )
             if value
         ]
@@ -261,7 +265,10 @@ def compose(
         sources.append(unblocked)
     if gap := coverage_hit(config):
         sources.append(gap)
-    if unlabelled := fields_hit(config, kind):
+    # The per-repo, per-epic split is remaining-work data, so it travels only with
+    # the plan section: in the daily prompt it would read as open plan items and
+    # bring back the section that cadence deliberately dropped.
+    if unlabelled := fields_hit(config, kind, by_epic=kind in PLAN_SECTION_KINDS):
         sources.append(unlabelled)
     # Second clock for steward's cron watch (issue #42): a scheduler cannot report
     # its own silence, so every digest carries the last run's verdict — or an
