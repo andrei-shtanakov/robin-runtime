@@ -359,6 +359,113 @@ def test_typed_ownership_categories_are_independent_from_movement(
     assert "ACTION:" not in hit.text  # missing does not imply ready to move
 
 
+_REGISTRY = '[epics."eco.kit"]\ntitle = "Review kit rollout"\n\n[epics."eco.core"]\n'
+
+
+def _with_registry(config: RobinConfig, body: str | None = _REGISTRY) -> RobinConfig:
+    """Add the umbrella mirror that carries the epics registry (issue #77)."""
+    mirror = config.repo_paths[0].parent / "ai-orchestrators-workspace"
+    mirror.mkdir(exist_ok=True)
+    if body is not None:
+        (mirror / "epics.toml").write_text(body)
+    return replace(config, repo_paths=[*config.repo_paths, mirror])
+
+
+def _breakdown(text: str) -> list[str]:
+    """The per-repo rows of the report: everything after its first line."""
+    return text.splitlines()[1:]
+
+
+def test_repo_total_is_broken_down_by_epic(tmp_path: Path) -> None:
+    config = _with_registry(
+        _config(
+            tmp_path,
+            "- [ ] kit one @epic:eco.kit\n"
+            '- [ ] kit two @epic:eco.kit @trigger:"release"\n'
+            "- [ ] core @epic:eco.core @blocked_by:todo://maestro/missing\n"
+            "- [ ] loose\n",
+        )
+    )
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    rows = _breakdown(hit.text)
+    assert rows[1:] == [
+        "maestro: total=4 — actionable=2, waiting-by-trigger=1, waiting-by-blocker=1",
+        '  eco.kit "Review kit rollout": total=2 — actionable=1, waiting-by-trigger=1',
+        "  eco.core: total=1 — waiting-by-blocker=1",
+        "  no epic: total=1 — actionable=1",
+    ]
+
+
+def test_the_fleet_line_is_unchanged_by_the_breakdown(tmp_path: Path) -> None:
+    config = _with_registry(_config(tmp_path, "- [ ] one @epic:eco.kit\n"))
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    assert hit.text.splitlines()[0].startswith(
+        "Ownership of 1 open plan items: human-owned=0"
+    )
+
+
+def test_an_epic_outside_the_registry_gets_its_own_row(tmp_path: Path) -> None:
+    config = _with_registry(
+        _config(tmp_path, "- [ ] typo @epic:eco.kti\n- [ ] loose\n")
+    )
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    rows = _breakdown(hit.text)
+    assert "  unknown epic eco.kti (not in the registry): total=1 — actionable=1" in (
+        rows
+    )
+    assert "  no epic: total=1 — actionable=1" in rows
+
+
+def test_without_a_registry_epics_are_shown_but_declared_unverified(
+    tmp_path: Path,
+) -> None:
+    for config in (
+        _config(tmp_path, "- [ ] one @epic:eco.anything\n"),  # no umbrella mirror
+        _with_registry(_config(tmp_path, "- [ ] one @epic:eco.anything\n"), None),
+        _with_registry(_config(tmp_path, "- [ ] one @epic:eco.anything\n"), "]["),
+    ):
+        hit = fields_hit(config, "daily")
+        assert hit is not None
+        rows = _breakdown(hit.text)
+        assert "registry is unavailable" in rows[0] and "NOT verified" in rows[0]
+        assert "  eco.anything: total=1 — actionable=1" in rows
+        assert "unknown epic" not in hit.text
+
+
+def test_every_repo_with_open_items_gets_its_own_total(tmp_path: Path) -> None:
+    config = _config(tmp_path, "- [ ] a @epic:eco.kit\n")
+    other = tmp_path / "arbiter"
+    other.mkdir()
+    (other / "TODO.md").write_text("- [ ] b\n- [ ] c\n- [x] done\n")
+    quiet = tmp_path / "proctor"
+    quiet.mkdir()
+    (quiet / "TODO.md").write_text("- [x] all done\n")
+    config = _with_registry(
+        replace(config, repo_paths=[*config.repo_paths, other, quiet])
+    )
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    rows = _breakdown(hit.text)
+    assert "maestro: total=1 — actionable=1" in rows
+    assert "arbiter: total=2 — actionable=2" in rows
+    assert not any(row.startswith("proctor") for row in rows)
+
+
+def test_an_epic_tag_on_a_continuation_line_is_flagged_not_counted(
+    tmp_path: Path,
+) -> None:
+    config = _with_registry(
+        _config(tmp_path, "- [ ] wrapped item\n      @epic:eco.kit\n")
+    )
+    hit = fields_hit(config, "daily")
+    assert hit is not None
+    assert "  no epic: total=1 — actionable=1" in _breakdown(hit.text)
+    assert "WARNING: 1 item(s) put field tags on continuation lines" in hit.text
+
+
 def test_condition_diagnostics_keep_their_source_across_two_plan_files(
     tmp_path: Path,
 ) -> None:

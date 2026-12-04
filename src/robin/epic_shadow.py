@@ -56,7 +56,7 @@ class ShadowSnapshot:
     provenance: dict[str, Any] = field(default_factory=dict)
 
 
-def _load_registry(
+def load_registry(
     config: RobinConfig,
 ) -> tuple[dict[str, str | None] | None, str]:
     """{epic id: title|None} from the umbrella mirror, or (None, reason).
@@ -133,7 +133,7 @@ def collect(config: RobinConfig, period: Period) -> ShadowSnapshot:
     """Walk [vault, *mirrors], classify each commit of the window (§4)."""
     if period.until is None:
         raise ValueError("epic shadow requires a window with a pinned until")
-    registry, registry_state = _load_registry(config)
+    registry, registry_state = load_registry(config)
     unknown_bucket = "unregistered" if registry is not None else "unverified"
 
     per_epic: dict[str, dict[str, Any]] = {}
