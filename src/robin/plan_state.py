@@ -37,6 +37,7 @@ from plan_fields import (
 )
 
 from .config import RobinConfig
+from .epic_shadow import load_registry
 from .kb import Hit
 
 logger = logging.getLogger("robin.plan_state")
@@ -47,6 +48,7 @@ PLAN_GLOBS = ("TODO.md", "ROADMAP.md")
 
 STALE_AFTER_DAYS = 30  # an item open this long is a decision, not a task
 _MAX_NAMED = 5  # named examples per counter; the counts carry the rest
+_MAX_EPIC_ROWS = 10  # epics named per repo; the rest fold into one counted row
 _STATE_VERSION = 1
 
 _OWNERSHIP = (
@@ -95,6 +97,7 @@ class PlanItem:
     owner: str | None = None
     blocked_by: str | None = None
     trigger: str | None = None
+    epic: str | None = None
     # Field tags found on the item's continuation lines — written by the author,
     # invisible to the line-based parser, so none of the fields above carry them.
     hidden_tags: tuple[str, ...] = ()
@@ -116,7 +119,7 @@ def _key(path: str, text: str) -> str:
 
 # The field keys a continuation line can hide. Restricted to the keys consumers
 # act on, so an incidental `@word:value` in wrapped prose does not flag the item.
-_FIELD_KEYS = frozenset({"owner", "blocked_by", "trigger", "id"})
+_FIELD_KEYS = frozenset({"owner", "blocked_by", "trigger", "id", "epic"})
 
 
 def _continuation_tags(lines: list[str], after: int) -> tuple[str, ...]:
@@ -189,6 +192,7 @@ def _scan_plans(
                         owner=item.tags.get("owner"),
                         blocked_by=item.tags.get("blocked_by"),
                         trigger=item.tags.get("trigger"),
+                        epic=item.tags.get("epic"),
                         hidden_tags=_continuation_tags(lines, item.line),
                     )
                 )
@@ -355,8 +359,92 @@ def _movement_bucket(item: PlanItem, codes: set[str]) -> str:
     return "actionable"
 
 
-def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
-    """Typed ownership and independent movement totals for the open fleet plan."""
+def _movement_row(label: str, states: list[str]) -> str:
+    """`label: total=N — bucket=n, …` with the zero buckets left out."""
+    counts = ", ".join(
+        f"{bucket}={states.count(bucket)}" for bucket in _MOVEMENT if bucket in states
+    )
+    return f"{label}: total={len(states)} — {counts}"
+
+
+def _epic_breakdown(
+    config: RobinConfig, items: list[PlanItem], states: list[str]
+) -> str:
+    """Each repo's movement total, split by the `@epic` tag of its items (issue #77).
+
+    One repo line used to read as one backlog even when it was two unrelated
+    queues (steward 2026-10: 36 review-kit items and 26 governance items behind a
+    single "63 open"). Everything is counted off the tag on the checkbox line — no
+    hand lists, no guessing an epic from the prose. Untagged items keep their own
+    row, and so does an epic the registry does not know, so neither a missing
+    label nor a typo dissolves into a neighbour. With the registry unreadable the
+    values cannot be told apart from typos, and the header says so instead of
+    presenting every epic as unknown.
+
+    One line, like every other source: a hit is rendered as a single prompt
+    bullet, and the epic titles come from another repo, so they are flattened
+    rather than trusted not to carry a line break."""
+    registry, registry_state = load_registry(config)
+    by_repo: dict[str, dict[str | None, list[str]]] = {}
+    for item, state in zip(items, states, strict=True):
+        by_repo.setdefault(item.repo, {}).setdefault(item.epic, []).append(state)
+    verified = (
+        "an epic absent from the registry is shown as unknown"
+        if registry is not None
+        # The class of the failure, not its message: an exception text carries
+        # filesystem paths, and "mirror absent" must not read like "typo in the
+        # registry" — the reader acts differently on each.
+        else f"the epic registry is unavailable ({registry_state.split(':')[0]}), "
+        "so epic names are NOT verified against it"
+    )
+    repos: list[str] = []
+    reported = 0
+    for repo, epics in by_repo.items():
+        tagged = sorted(
+            (epic for epic in epics if epic is not None),
+            key=lambda epic: (
+                registry is not None and epic not in registry,
+                -len(epics[epic]),
+                epic,
+            ),
+        )
+        rows: list[tuple[str, list[str]]] = []
+        for epic in tagged:
+            if registry is None:
+                label = epic
+            elif epic not in registry:
+                label = f"unknown epic {epic} (not in the registry)"
+            else:
+                title = " ".join((registry[epic] or "").split())
+                label = f'{epic} "{title}"' if title else epic
+            rows.append((label, epics[epic]))
+        if len(rows) > _MAX_EPIC_ROWS:
+            # Folded, not dropped: the tail stays counted, so the rows still sum
+            # to the repo total and the fold itself is on the page.
+            tail = rows[_MAX_EPIC_ROWS:]
+            folded = [state for _label, group in tail for state in group]
+            rows = rows[:_MAX_EPIC_ROWS] + [(f"{len(tail)} more epics", folded)]
+        if None in epics:
+            rows.append(("no epic", epics[None]))
+        total = [state for group in epics.values() for state in group]
+        # Checked against the rows actually printed, not against the grouping
+        # they were built from: a skipped or doubled row must fail here.
+        assert sum(len(group) for _label, group in rows) == len(total)
+        reported += len(total)
+        split = "; ".join(_movement_row(label, group) for label, group in rows)
+        repos.append(f"{_movement_row(repo, total)} [{split}]")
+    assert reported == len(items)
+    return (
+        "Movement by repo, each followed in brackets by its split by @epic tag "
+        "(zero buckets omitted; the rows in the brackets sum to the repo total; "
+        f"{verified}): " + " | ".join(repos)
+    )
+
+
+def fields_hit(config: RobinConfig, kind: str, *, by_epic: bool = True) -> Hit | None:
+    """Typed ownership and independent movement totals for the open fleet plan,
+    followed — unless `by_epic` is off — by the same movement buckets per repo
+    and per epic."""
     items, sources = _scan_plans(config)
     if not items:
         return None
@@ -364,6 +452,7 @@ def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
     ownership = {bucket: 0 for bucket in _OWNERSHIP}
     movement = {bucket: 0 for bucket in _MOVEMENT}
     matrix = {owner: {state: 0 for state in _MOVEMENT} for owner in _OWNERSHIP}
+    states: list[str] = []
     for item in items:
         owner = _ownership_bucket(item.owner, index)
         state = _movement_bucket(
@@ -372,6 +461,7 @@ def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
         ownership[owner] += 1
         movement[state] += 1
         matrix[owner][state] += 1
+        states.append(state)
     assert sum(ownership.values()) == len(items)
     assert sum(movement.values()) == len(items)
     missing_actionable = matrix["missing"]["actionable"]
@@ -402,6 +492,8 @@ def fields_hit(config: RobinConfig, kind: str) -> Hit | None:
             f"WARNING: {hidden} item(s) put field tags on continuation lines; "
             "the canonical line-based parser cannot see them."
         )
+    if by_epic:
+        parts.append(_epic_breakdown(config, items, states))
     return Hit("(plan-fields)", 1, " ".join(parts))
 
 
